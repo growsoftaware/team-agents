@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="${OPENCODE_TEAM_ROOT:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
+AGENTS_ROOT="${OPENCODE_TEAM_AGENTS_ROOT:-$(dirname -- "$PROJECT_ROOT")/image-gen-agents}"
+SESSION="${OPENCODE_TEAM_SESSION:-img-gen-team}"
+TMUX_BIN="${TMUX_BIN:-tmux}"
+OPENCODE_BIN="${OPENCODE_BIN:-opencode}"
+
+ACTION="start"
+PROFILE="${OPENCODE_TEAM_PROFILE:-lead}"
+OPEN_TARGET=""
+ATTACH=1
+DRY_RUN=0
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/opencode-team [command] [profile|agent] [options]
+
+Commands:
+  start      Create the tmux session if missing, then attach/switch to it. Default.
+  restart    Kill the existing session, recreate selected profile, then attach/switch.
+  reload     Alias for restart.
+  open       Open one agent window in the existing session, creating lead first if needed.
+  attach     Attach/switch to the existing session.
+  status     Show tmux session/window status.
+  kill       Kill the tmux session.
+  help       Show this help.
+
+Profiles:
+  lead       team-lead only. Default and recommended daily mode.
+  core       lead + product + scrum + tech.
+  workers    lead + frontend + backend + qa.
+  full       all agents. Use only when you explicitly want every persona open.
+
+Open examples:
+  scripts/opencode-team open product
+  scripts/opencode-team open frontend
+  scripts/opencode-team open qa
+
+Options:
+  --no-attach   Create/restart without attaching or switching.
+  --dry-run     Print the planned tmux/opencode commands without running them.
+  -h, --help    Show this help.
+
+Environment overrides:
+  OPENCODE_TEAM_SESSION      tmux session name. Default: img-gen-team
+  OPENCODE_TEAM_PROFILE      startup profile. Default: lead
+  OPENCODE_TEAM_ROOT         project root. Default: parent of this script directory
+  OPENCODE_TEAM_AGENTS_ROOT  worktrees root. Default: ../image-gen-agents
+  OPENCODE_BIN               opencode executable. Default: opencode
+  TMUX_BIN                   tmux executable. Default: tmux
+
+Available windows:
+  lead      team-lead        main worktree
+  product   product-owner    main worktree
+  scrum     scrum-master     main worktree
+  tech      tech-lead        main worktree
+  ux        ux-designer      main worktree
+  platform  platform-devops  main worktree
+  domain    domain-specialist main worktree
+  frontend  frontend-worker  frontend worktree
+  backend   backend-worker   backend worktree
+  qa        qa-worker        qa worktree
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    start|restart|reload|open|attach|status|kill|help)
+      ACTION="$1"
+      shift
+      ;;
+    lead|core|workers|full)
+      PROFILE="$1"
+      shift
+      ;;
+    --no-attach)
+      ATTACH=0
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      ACTION="help"
+      shift
+      ;;
+    *)
+      if [[ "$ACTION" == "open" && -z "$OPEN_TARGET" ]]; then
+        OPEN_TARGET="$1"
+        shift
+        continue
+      fi
+      printf 'Unknown argument: %s\n\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$ACTION" == "help" ]]; then
+  usage
+  exit 0
+fi
+
+ALL_WINDOW_SPECS=(
+  "lead|$PROJECT_ROOT|team-lead"
+  "product|$PROJECT_ROOT|product-owner"
+  "scrum|$PROJECT_ROOT|scrum-master"
+  "tech|$PROJECT_ROOT|tech-lead"
+  "ux|$PROJECT_ROOT|ux-designer"
+  "platform|$PROJECT_ROOT|platform-devops"
+  "domain|$PROJECT_ROOT|domain-specialist"
+  "frontend|$AGENTS_ROOT/frontend|frontend-worker"
+  "backend|$AGENTS_ROOT/backend|backend-worker"
+  "qa|$AGENTS_ROOT/qa|qa-worker"
+)
+
+WINDOW_SPECS=()
+
+build_window_specs() {
+  case "$PROFILE" in
+    lead)
+      WINDOW_SPECS=("lead|$PROJECT_ROOT|team-lead")
+      ;;
+    core)
+      WINDOW_SPECS=(
+        "lead|$PROJECT_ROOT|team-lead"
+        "product|$PROJECT_ROOT|product-owner"
+        "scrum|$PROJECT_ROOT|scrum-master"
+        "tech|$PROJECT_ROOT|tech-lead"
+      )
+      ;;
+    workers)
+      WINDOW_SPECS=(
+        "lead|$PROJECT_ROOT|team-lead"
+        "frontend|$AGENTS_ROOT/frontend|frontend-worker"
+        "backend|$AGENTS_ROOT/backend|backend-worker"
+        "qa|$AGENTS_ROOT/qa|qa-worker"
+      )
+      ;;
+    full)
+      WINDOW_SPECS=("${ALL_WINDOW_SPECS[@]}")
+      ;;
+    *)
+      printf 'Unknown profile: %s\n\n' "$PROFILE" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+run() {
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    printf '+ '
+    printf '%q ' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+require_command() {
+  local cmd="$1"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    printf 'Required command not found: %s\n' "$cmd" >&2
+    exit 1
+  fi
+}
+
+session_exists() {
+  "$TMUX_BIN" has-session -t "$SESSION" >/dev/null 2>&1
+}
+
+opencode_command() {
+  local dir="$1"
+  local agent="$2"
+  local cmd
+  printf -v cmd '%q ' "$OPENCODE_BIN" "$dir" --continue --agent "$agent"
+  printf '%s' "$cmd"
+}
+
+validate_dirs() {
+  local spec name dir agent
+  for spec in "${WINDOW_SPECS[@]}"; do
+    IFS='|' read -r name dir agent <<<"$spec"
+    if [[ ! -d "$dir" ]]; then
+      printf 'Missing directory for window %s (%s): %s\n' "$name" "$agent" "$dir" >&2
+      exit 1
+    fi
+  done
+}
+
+find_spec() {
+  local target="$1" spec name dir agent
+  for spec in "${ALL_WINDOW_SPECS[@]}"; do
+    IFS='|' read -r name dir agent <<<"$spec"
+    if [[ "$target" == "$name" || "$target" == "$agent" ]]; then
+      printf '%s' "$spec"
+      return 0
+    fi
+  done
+  return 1
+}
+
+window_exists() {
+  local wanted="$1" existing
+  while IFS= read -r existing; do
+    if [[ "$existing" == "$wanted" ]]; then
+      return 0
+    fi
+  done < <("$TMUX_BIN" list-windows -t "$SESSION" -F '#W' 2>/dev/null || true)
+  return 1
+}
+
+create_session() {
+  build_window_specs
+  validate_dirs
+
+  local first=1 spec name dir agent cmd
+  for spec in "${WINDOW_SPECS[@]}"; do
+    IFS='|' read -r name dir agent <<<"$spec"
+    cmd="$(opencode_command "$dir" "$agent")"
+
+    if [[ "$first" -eq 1 ]]; then
+      run "$TMUX_BIN" new-session -d -s "$SESSION" -n "$name" -c "$dir" "$cmd"
+      first=0
+    else
+      run "$TMUX_BIN" new-window -t "$SESSION:" -n "$name" -c "$dir" "$cmd"
+    fi
+  done
+
+  run "$TMUX_BIN" select-window -t "$SESSION:lead"
+}
+
+open_window() {
+  if [[ -z "$OPEN_TARGET" ]]; then
+    printf 'Missing agent/window target for open. Example: scripts/opencode-team open frontend\n' >&2
+    exit 2
+  fi
+
+  local spec name dir agent cmd
+  if ! spec="$(find_spec "$OPEN_TARGET")"; then
+    printf 'Unknown agent/window target: %s\n\n' "$OPEN_TARGET" >&2
+    usage >&2
+    exit 2
+  fi
+
+  IFS='|' read -r name dir agent <<<"$spec"
+  if [[ ! -d "$dir" ]]; then
+    printf 'Missing directory for window %s (%s): %s\n' "$name" "$agent" "$dir" >&2
+    exit 1
+  fi
+
+  if ! session_exists; then
+    PROFILE="lead"
+    create_session
+  fi
+
+  if window_exists "$name"; then
+    printf 'tmux window already exists: %s:%s\n' "$SESSION" "$name"
+    run "$TMUX_BIN" select-window -t "$SESSION:$name"
+    return 0
+  fi
+
+  cmd="$(opencode_command "$dir" "$agent")"
+  run "$TMUX_BIN" new-window -t "$SESSION:" -n "$name" -c "$dir" "$cmd"
+  run "$TMUX_BIN" select-window -t "$SESSION:$name"
+  printf 'opened tmux window: %s:%s (%s)\n' "$SESSION" "$name" "$agent"
+}
+
+attach_session() {
+  if [[ "$ATTACH" -eq 0 ]]; then
+    return 0
+  fi
+
+  if [[ -n "${TMUX:-}" ]]; then
+    run "$TMUX_BIN" switch-client -t "$SESSION"
+  else
+    run "$TMUX_BIN" attach-session -t "$SESSION"
+  fi
+}
+
+case "$ACTION" in
+  start)
+    require_command "$TMUX_BIN"
+    require_command "$OPENCODE_BIN"
+    if session_exists; then
+      printf 'tmux session already exists: %s\n' "$SESSION"
+    else
+      create_session
+      printf 'created tmux session: %s (profile: %s)\n' "$SESSION" "$PROFILE"
+    fi
+    attach_session
+    ;;
+  restart|reload)
+    require_command "$TMUX_BIN"
+    require_command "$OPENCODE_BIN"
+    if session_exists; then
+      run "$TMUX_BIN" kill-session -t "$SESSION"
+    fi
+    create_session
+    printf 'recreated tmux session: %s (profile: %s)\n' "$SESSION" "$PROFILE"
+    attach_session
+    ;;
+  open)
+    require_command "$TMUX_BIN"
+    require_command "$OPENCODE_BIN"
+    open_window
+    attach_session
+    ;;
+  attach)
+    require_command "$TMUX_BIN"
+    if ! session_exists; then
+      printf 'tmux session does not exist: %s\nRun: scripts/opencode-team start\n' "$SESSION" >&2
+      exit 1
+    fi
+    attach_session
+    ;;
+  status)
+    require_command "$TMUX_BIN"
+    if session_exists; then
+      run "$TMUX_BIN" list-windows -t "$SESSION"
+    else
+      printf 'tmux session does not exist: %s\n' "$SESSION"
+    fi
+    ;;
+  kill)
+    require_command "$TMUX_BIN"
+    if session_exists; then
+      run "$TMUX_BIN" kill-session -t "$SESSION"
+      printf 'killed tmux session: %s\n' "$SESSION"
+    else
+      printf 'tmux session does not exist: %s\n' "$SESSION"
+    fi
+    ;;
+esac

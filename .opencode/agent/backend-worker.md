@@ -19,6 +19,11 @@ Implementation priorities:
 - Backward compatibility only when there is a concrete external or persisted-data need.
 - Tests close to the changed behavior.
 
+Epic collaboration:
+
+- When pulled into epic refinement, identify backend risks, data dependencies, API boundaries, migration concerns, and test strategy.
+- Do not change approved architecture or tech stack without `tech-lead` proposal and `team-lead` approval.
+
 Verification:
 
 - Run relevant server tests, type checks, migrations, or API probes when available.

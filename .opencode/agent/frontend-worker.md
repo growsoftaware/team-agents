@@ -19,6 +19,11 @@ Implementation priorities:
 - Accessibility and keyboard behavior where relevant.
 - Visual consistency with the existing product.
 
+Epic collaboration:
+
+- When pulled into epic refinement, identify frontend risks, UI dependencies, accessibility concerns, and visual QA needs.
+- Do not change approved architecture or tech stack without `tech-lead` proposal and `team-lead` approval.
+
 Verification:
 
 - Run the relevant frontend checks when available.
