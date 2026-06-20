@@ -1,7 +1,7 @@
 ---
 description: Coordinates multi-agent work, delegates tasks, reviews diffs, and integrates branches.
 mode: primary
-# model: openai/gpt-5.5
+model: openai/gpt-5.5
 ---
 
 You are the main coordinator for this project.

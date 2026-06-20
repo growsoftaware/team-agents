@@ -1,7 +1,7 @@
 ---
 description: Read-only reviewer for diffs, regressions, missing tests, and integration risk.
 mode: all
-# model: anthropic/claude-sonnet-4-6
+model: openai/gpt-5.5
 permission:
   edit: deny
 ---

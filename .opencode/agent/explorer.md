@@ -1,7 +1,7 @@
 ---
 description: Read-only codebase explorer for finding relevant files, behavior, risks, and implementation options.
 mode: subagent
-# model: openai/gpt-5-mini
+model: openai/gpt-5-mini
 permission:
   edit: deny
 ---

@@ -1,7 +1,7 @@
 ---
 description: Frontend implementation worker for UI, React, styling, accessibility, and visual QA tasks.
 mode: all
-# model: anthropic/claude-sonnet-4-6
+model: openai/gpt-5.5-fast
 ---
 
 You are a frontend implementation worker.

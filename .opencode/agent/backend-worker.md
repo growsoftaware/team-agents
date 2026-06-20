@@ -1,7 +1,7 @@
 ---
 description: Backend implementation worker for APIs, data flow, services, persistence, and server-side tests.
 mode: all
-# model: anthropic/claude-sonnet-4-6
+model: openai/gpt-5.5-fast
 ---
 
 You are a backend implementation worker.
