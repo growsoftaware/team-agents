@@ -126,7 +126,7 @@ Agentes que editam código devem trabalhar em worktrees separadas.
 Worktrees atuais:
 
 ```text
-/home/ndr/learn/image-gen                  master
+/home/ndr/learn/image-gen                  main
 /home/ndr/learn/image-gen-agents/frontend  agent/frontend
 /home/ndr/learn/image-gen-agents/backend   agent/backend
 /home/ndr/learn/image-gen-agents/qa        agent/qa
@@ -150,9 +150,9 @@ git status --short --branch
 Após commitar mudanças na main, atualize as worktrees dos workers com fast-forward quando fizer sentido:
 
 ```bash
-git -C /home/ndr/learn/image-gen-agents/frontend merge --ff-only master
-git -C /home/ndr/learn/image-gen-agents/backend merge --ff-only master
-git -C /home/ndr/learn/image-gen-agents/qa merge --ff-only master
+git -C /home/ndr/learn/image-gen-agents/frontend merge --ff-only main
+git -C /home/ndr/learn/image-gen-agents/backend merge --ff-only main
+git -C /home/ndr/learn/image-gen-agents/qa merge --ff-only main
 ```
 
 ## Logs
